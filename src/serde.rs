@@ -78,6 +78,47 @@ impl<T> From<DeserNode<T>> for Tree<T> {
     }
 }
 
+const FIELDS: &[&str] = &["value", "children"];
+
+enum Field {
+    Value,
+    Children,
+}
+
+struct FieldVisitor;
+
+impl Visitor<'_> for FieldVisitor {
+    type Value = Field;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("field identifier")
+    }
+
+    fn visit_str<E: de::Error>(self, name: &str) -> Result<Field, E> {
+        match name {
+            "value" => Ok(Field::Value),
+            "children" => Ok(Field::Children),
+            _ => Err(de::Error::unknown_field(name, FIELDS)),
+        }
+    }
+
+    fn visit_bytes<E: de::Error>(self, name: &[u8]) -> Result<Field, E> {
+        match core::str::from_utf8(name) {
+            Ok(name) => self.visit_str(name),
+            Err(_) => Err(de::Error::invalid_value(de::Unexpected::Bytes(name), &self)),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Field {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde_core::Deserializer<'de>,
+    {
+        deserializer.deserialize_identifier(FieldVisitor)
+    }
+}
+
 struct DeserNodeVisitor<T> {
     marker: PhantomData<fn() -> DeserNode<T>>,
 }
@@ -109,20 +150,17 @@ where
 
         while let Some(key) = map.next_key()? {
             match key {
-                "value" => {
+                Field::Value => {
                     if value.is_some() {
                         return Err(de::Error::duplicate_field("value"));
                     }
                     value = Some(map.next_value()?);
                 }
-                "children" => {
+                Field::Children => {
                     if children.is_some() {
                         return Err(de::Error::duplicate_field("children"));
                     }
                     children = Some(map.next_value()?);
-                }
-                _ => {
-                    return Err(de::Error::unknown_field(key, &["value", "children"]));
                 }
             }
         }
@@ -142,7 +180,7 @@ where
     where
         D: serde_core::Deserializer<'de>,
     {
-        deserializer.deserialize_struct("Node", &["value", "children"], DeserNodeVisitor::new())
+        deserializer.deserialize_struct("Node", FIELDS, DeserNodeVisitor::new())
     }
 }
 
